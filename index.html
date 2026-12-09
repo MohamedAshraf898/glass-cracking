@@ -1,0 +1,855 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Facet — Designed in glass</title>
+<meta name="description" content="Facet, a real-time material studio. A dark page shattered into smoked-glass shards.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400..700&display=swap" rel="stylesheet">
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.169.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.169.0/examples/jsm/"
+} }
+</script>
+<style>
+  :root { color-scheme: dark; --bg: #050507; }
+  html, body { margin: 0; height: 100%; background: var(--bg); overflow: hidden;
+    font-family: Inter, system-ui, -apple-system, "Segoe UI", sans-serif;
+    -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale; }
+  #gl { position: fixed; inset: 0; width: 100%; height: 100%; display: block; z-index: 0; }
+  body.static #gl { display: none; }
+
+  /* Transparent DOM copy of the printed text, mapped onto the tilted panel */
+  #layer { position: fixed; left: 0; top: 0; transform-origin: 0 0; z-index: 2;
+    color: transparent; opacity: 0; pointer-events: none; transition: opacity .35s ease; }
+  #layer.on { opacity: 1; pointer-events: auto; }
+  #layer .t { position: absolute; margin: 0; padding: 0; white-space: pre; line-height: 1;
+    color: transparent; text-decoration: none; font-family: inherit; }
+  #layer a.t, #layer button.t { cursor: pointer; }
+  #layer button.t { border: 0; background: none; text-align: center; -webkit-tap-highlight-color: transparent; }
+  #layer ::selection { background: rgba(64, 124, 255, .5); color: transparent; }
+  #layer .bg, #layer .cuts, #layer .mark { display: none; }
+
+  /* Definitions view */
+  #defs { position: fixed; left: 32.4vw; width: 33.9vw; top: calc(35.9vh - 1.175vw); z-index: 3;
+    color: rgba(255,255,255,.6); opacity: 0; pointer-events: none; transition: opacity .25s ease; }
+  #defs.on { opacity: 1; pointer-events: auto; transition: opacity .4s ease; }
+  #defs h2 { margin: 0 0 1.75vw; font-weight: 650; font-size: 1.36vw; line-height: 1;
+    letter-spacing: -.022em; color: #fff; }
+  #defs p { margin: 0 0 1.05vw; font-size: .73vw; line-height: 1.72; }
+  #defs b { color: #fff; font-weight: 600; }
+  #defs ::selection { background: rgba(64, 124, 255, .5); color: #fff; }
+
+  /* "← Back" label (sits on the 3D sliver) + its hit area */
+  #backLabel { position: fixed; left: 0; top: 0; transform-origin: 0 0; z-index: 5; margin: 0;
+    display: flex; align-items: center; justify-content: center; white-space: nowrap;
+    color: #fff; font-weight: 500; pointer-events: none; opacity: 0; transition: color .2s ease; }
+  #backLabel.hover { color: #b9abff; }
+  #backHit { position: fixed; z-index: 4; border: 0; padding: 0; background: none; cursor: pointer;
+    display: none; -webkit-tap-highlight-color: transparent; }
+  #backHit.on { display: block; }
+
+  @media (max-width: 900px) {
+    #defs { left: 8vw; width: 84vw; top: 36vh; }
+    #defs h2 { font-size: 5.6vw; margin-bottom: 5vw; }
+    #defs p { font-size: 3.5vw; margin-bottom: 3.6vw; }
+  }
+
+  /* ---------- Static fallback (reduced motion / no WebGL) ---------- */
+  body.static #layer { opacity: 1; pointer-events: auto; }
+  body.static #layer .t { color: var(--c); transition: color .2s ease, background-color .2s ease; }
+  body.static #layer .hl { background: linear-gradient(#dcdce0, #bdbdc3); -webkit-background-clip: text;
+    background-clip: text; color: transparent; }
+  body.static #layer ::selection { color: #fff; }
+  body.static #layer .bg { display: block; position: absolute; box-sizing: border-box;
+    background: linear-gradient(155deg, #202026 0%, #141418 45%, #0e0e11 100%);
+    box-shadow: inset 0 1px 0 rgba(255,255,255,.14), inset 0 0 0 1px rgba(255,255,255,.05); }
+  body.static #layer .cuts { display: block; position: absolute; left: 0; overflow: visible; }
+  body.static #layer .mark { display: block; position: absolute; }
+  body.static #layer a.t:hover { color: var(--h); }
+  body.static #layer a.link:hover { text-decoration: underline; text-underline-offset: .25em; }
+  body.static #layer button.t { background: #e8e8ec; color: #0a0a0c; }
+  body.static #layer button.t:hover { background: #36d67e; }
+  body.static.defsmode #layer { opacity: 0; pointer-events: none; }
+  body.static #backLabel { opacity: 1; pointer-events: auto; cursor: pointer; display: none;
+    background: #17171b; border-radius: 8px; box-shadow: inset 0 1px 0 rgba(255,255,255,.14); }
+  body.static.defsmode #backLabel { display: flex; }
+  body.static #backLabel:hover { color: #b9abff; }
+</style>
+</head>
+<body>
+<canvas id="gl" aria-hidden="true"></canvas>
+<div id="layer"></div>
+
+<section id="defs" aria-label="Definitions">
+  <h2>Real-time glass, in five terms.</h2>
+  <p><b>Iridescence —</b> A thin film on the surface interferes with itself, so the hue shifts with the viewing angle: the green-to-violet sheen of a soap bubble or a slick of oil.</p>
+  <p><b>Index of refraction —</b> How sharply light bends as it crosses into the material. Water sits near 1.33, window glass near 1.5, and the densest crystals climb past 2.4.</p>
+  <p><b>Dispersion —</b> The index of refraction changes with wavelength, so white light fans out into color along edges and bevels. Low values read as glass; high values read as gemstone.</p>
+  <p><b>Transmission —</b> The share of light that passes through the surface instead of reflecting or being absorbed, tinted by an attenuation color over the thickness of the volume.</p>
+  <p><b>Roughness —</b> Microscopic scatter across the surface. At zero, reflections and refractions are mirror-sharp; as it rises they soften into frosted, sandblasted glass.</p>
+</section>
+
+<button id="backHit" aria-label="Back"></button>
+<div id="backLabel">← Back</div>
+
+<script type="module">
+/* ============================================================
+   Facet — "Designed in glass" hero
+   ============================================================ */
+const $ = s => document.querySelector(s);
+const layerEl = $('#layer'), defsEl = $('#defs'), backHit = $('#backHit'), backLabel = $('#backLabel');
+const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
+const rand = (a, b) => a + Math.random() * (b - a);
+const TAU = Math.PI * 2, DEG = Math.PI / 180;
+const easeOutBack = x => { const c1 = 1.70158, c3 = c1 + 1; return 1 + c3 * (x - 1) ** 3 + c1 * (x - 1) ** 2; };
+const easeInCubic = x => x * x * x;
+const clock = () => performance.now() / 1000;
+const FONT = 'Inter, system-ui, -apple-system, "Segoe UI", sans-serif';
+const LS = typeof CanvasRenderingContext2D !== 'undefined' && 'letterSpacing' in CanvasRenderingContext2D.prototype;
+const measureCtx = document.createElement('canvas').getContext('2d');
+
+/* ---------- cut pattern (panel-normalised, x right, y down) ---------- */
+const BASE = {
+  TL: [0, 0], TR: [1, 0], BL: [0, 1], BR: [1, 1],
+  tAB: [.22, 0], tBC: [.515, 0], tCE: [.84, 0],
+  bAD: [.34, 1], bDE: [.865, 1],
+  J0: [.385, .72], J1: [.48, .62], J2: [.716, .49],
+};
+const CELLS = [
+  ['TL', 'tAB', 'J0', 'bAD', 'BL'],        // A (hero)
+  ['tAB', 'tBC', 'J1', 'J0'],              // B
+  ['tBC', 'tCE', 'J2', 'J1'],              // C
+  ['J0', 'J1', 'J2', 'bDE', 'bAD'],        // D
+  ['tCE', 'TR', 'BR', 'bDE', 'J2'],        // E
+];
+const CUTS = [['tAB','J0'],['J0','bAD'],['tBC','J1'],['J1','J0'],['tCE','J2'],['J2','J1'],['J2','bDE']];
+const DRIFT = {};
+for (const k of Object.keys(BASE)) {
+  if (k.length === 2) continue; // corners stay put
+  DRIFT[k] = { edge: k[0] === 't' || k[0] === 'b', px: rand(10, 20), phx: rand(0, TAU), py: rand(10, 20), phy: rand(0, TAU) };
+}
+
+/* ---------- text measurement / layout ---------- */
+function textW(text, size, weight, track = 0) {
+  measureCtx.font = `${weight} ${size}px ${FONT}`;
+  if (LS) { measureCtx.letterSpacing = track * size + 'px'; const w = measureCtx.measureText(text).width; measureCtx.letterSpacing = '0px'; return w; }
+  return measureCtx.measureText(text).width + track * size * text.length;
+}
+function wrap(text, size, weight, maxW) {
+  if (textW(text, size, weight) <= maxW) return [text];
+  const out = []; let line = '';
+  for (const w of text.split(' ')) {
+    const tryL = line ? line + ' ' + w : w;
+    if (textW(tryL, size, weight) > maxW && line) { out.push(line); line = w; } else line = tryL;
+  }
+  if (line) out.push(line);
+  return out;
+}
+
+let L = null;
+function computeLayout() {
+  const W = Math.max(innerWidth, 320), H = Math.max(innerHeight, 320), phone = W < 640;
+  const mx = phone ? 16 : W * .055, my = phone ? 16 : H * .085;
+  const bw = W - 2 * mx, bh = H - 2 * my;
+  const S = bw / 1730, T = Math.max(S, .62), Sg = Math.max(S, .38);
+  const navH = Math.max(bh * .108, 46), ph = bh - navH, portrait = H > W;
+  const pad = Math.max(72 * S, 22);
+  const items = [];
+  const add = o => {
+    o.track = o.track || 0;
+    o.w = textW(o.text, o.size, o.weight, o.track);
+    o.x0 = o.align === 'right' ? o.x - o.w : o.align === 'center' ? o.x - o.w / 2 : o.x;
+    items.push(o); return o;
+  };
+
+  // nav slab
+  const nm = navH / 2, m = 15 * T;
+  items.push({ kind: 'mark', x: pad, y: nm - m / 2, s: m });
+  const brandS = 16 * T;
+  add({ kind: 'text', text: 'Facet', x: pad + m + 10 * T, y: nm + .364 * brandS, size: brandS, weight: 600, track: -.01, color: 'rgba(255,255,255,.92)' });
+  const ls = 13.5 * T;
+  if (bw > 560) {
+    const names = ['Studio', 'Materials', 'Pricing'], g = 34 * T;
+    const ws = names.map(n => textW(n, ls, 400));
+    let x = bw / 2 - (ws.reduce((a, b) => a + b, 0) + g * 2) / 2;
+    names.forEach((n, i) => { add({ kind: 'navlink', idx: i, text: n, x, y: nm + .364 * ls, size: ls, weight: 400, color: 'rgba(255,255,255,.6)', hcolor: 'rgba(255,255,255,.96)' }); x += ws[i] + g; });
+  }
+  add({ kind: 'sign', text: 'Sign in', x: bw - pad, align: 'right', y: nm + .364 * ls, size: ls, weight: 500, color: 'rgba(255,255,255,.82)', hcolor: '#fff' });
+
+  // shard panel
+  const P0 = navH;
+  const es = Math.max(11 * S, 9);
+  const ey = P0 + .135 * ph;
+  add({ kind: 'text', text: 'REAL-TIME MATERIAL STUDIO', x: pad, y: ey, size: es, weight: 500, track: .2, color: 'rgba(255,255,255,.38)' });
+  const fs = portrait ? Math.min(.135 * bw, .2 * ph) : Math.min(.078 * bw, .2 * ph);
+  const y1 = ey + 20 * T + .76 * fs, y2 = y1 + .97 * fs;
+  const g0 = y1 - .74 * fs, g1 = y2 + .04 * fs;
+  add({ kind: 'headline', text: 'Designed', x: pad - .03 * fs, y: y1, size: fs, weight: 500, track: -.045, g0, g1 });
+  add({ kind: 'headline', text: 'in glass.', x: pad - .03 * fs, y: y2, size: fs, weight: 500, track: -.045, g0, g1 });
+  const ss = Math.max(17 * S, 12.5), lh = ss * 1.55, maxW = bw - 2 * pad;
+  const lines = [];
+  for (const para of ['Author dispersion, transmission, and refraction in the browser. Live', 'previews, real materials.'])
+    lines.push(...wrap(para, ss, 400, maxW));
+  const sy = y2 + .3 * fs + 16 * T + ss;
+  lines.forEach((l, i) => add({ kind: 'text', text: l, x: pad, y: sy + i * lh, size: ss, weight: 400, color: 'rgba(255,255,255,.55)' }));
+  const lastY = sy + (lines.length - 1) * lh;
+  const pw = 116 * T, phh = 40 * T, pt = lastY + 30 * T, bs = 13.5 * T;
+  items.push({ kind: 'pill', text: 'Open studio', bx: pad, by: pt, bw: pw, bh: phh, r: 6 * T, size: bs, weight: 500, w: textW('Open studio', bs, 500) });
+  add({ kind: 'link', text: 'Read paper →', x: pad + pw + 26 * T, y: pt + phh / 2 + .364 * bs, size: bs, weight: 500, color: 'rgba(255,255,255,.86)', hcolor: '#fff' });
+  const fz = Math.max(11 * S, 9), fy = bh - Math.max(30 * S, 16);
+  add({ kind: 'text', text: '© Facet Lab', x: pad, y: fy, size: fz, weight: 400, color: 'rgba(255,255,255,.34)' });
+  add({ kind: 'text', text: 'KHR_materials_dispersion', x: bw - pad, align: 'right', y: fy, size: fz, weight: 400, color: 'rgba(255,255,255,.34)' });
+
+  return { W, H, mx, my, bw, bh, S, T, Sg, navH, ph, portrait, pad, items };
+}
+
+/* ---------- hover state of printed controls ---------- */
+const hov = { pill: false, link: false, sign: false, nav: [false, false, false] };
+let needsDraw = true;
+function setHov(key, idx, v) {
+  if (key === 'nav') { if (hov.nav[idx] === v) return; hov.nav[idx] = v; }
+  else { if (hov[key] === v) return; hov[key] = v; }
+  needsDraw = true;
+}
+
+/* ---------- page image (canvas) ---------- */
+function rr(c, x, y, w, h, r) {
+  c.beginPath(); c.moveTo(x + r, y); c.arcTo(x + w, y, x + w, y + h, r); c.arcTo(x + w, y + h, x, y + h, r);
+  c.arcTo(x, y + h, x, y, r); c.arcTo(x, y, x + w, y, r); c.closePath();
+}
+function fillTracked(c, it, style) {
+  c.font = `${it.weight} ${it.size}px ${FONT}`;
+  c.fillStyle = style; c.textBaseline = 'alphabetic'; c.textAlign = 'left';
+  if (!it.track) { c.fillText(it.text, it.x0, it.y); return; }
+  if (LS) { c.letterSpacing = it.track * it.size + 'px'; c.fillText(it.text, it.x0, it.y); c.letterSpacing = '0px'; return; }
+  let x = it.x0;
+  for (const ch of it.text) { c.fillText(ch, x, it.y); x += c.measureText(ch).width + it.track * it.size; }
+}
+function drawPage(cv) {
+  const dpr = Math.max(1.5, Math.min(devicePixelRatio || 1, 2));
+  const w = Math.round(L.bw * dpr), h = Math.round(L.bh * dpr);
+  if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; }
+  const c = cv.getContext('2d');
+  c.setTransform(dpr, 0, 0, dpr, 0, 0);
+  c.clearRect(0, 0, L.bw, L.bh);
+  for (const it of L.items) {
+    switch (it.kind) {
+      case 'mark': {
+        const g = c.createLinearGradient(it.x, it.y, it.x + it.s, it.y + it.s);
+        g.addColorStop(0, '#f4f4f7'); g.addColorStop(1, '#a7a7b0');
+        rr(c, it.x, it.y, it.s, it.s, it.s * .2); c.fillStyle = g; c.fill();
+        c.save(); rr(c, it.x, it.y, it.s, it.s, it.s * .2); c.clip();
+        c.beginPath(); c.moveTo(it.x + it.s, it.y); c.lineTo(it.x + it.s, it.y + it.s); c.lineTo(it.x, it.y + it.s); c.closePath();
+        c.fillStyle = 'rgba(20,20,26,.45)'; c.fill(); c.restore();
+        break;
+      }
+      case 'headline': {
+        const g = c.createLinearGradient(0, it.g0, 0, it.g1);
+        g.addColorStop(0, '#dcdce0'); g.addColorStop(1, '#bdbdc3');
+        fillTracked(c, it, g); break;
+      }
+      case 'navlink': fillTracked(c, it, hov.nav[it.idx] ? it.hcolor : it.color); break;
+      case 'sign': fillTracked(c, it, hov.sign ? it.hcolor : it.color); break;
+      case 'link': {
+        fillTracked(c, it, hov.link ? it.hcolor : it.color);
+        if (hov.link) { c.fillStyle = it.hcolor; c.fillRect(it.x0, it.y + it.size * .22, it.w, Math.max(1, it.size * .075)); }
+        break;
+      }
+      case 'pill': {
+        rr(c, it.bx, it.by, it.bw, it.bh, it.r);
+        c.fillStyle = hov.pill ? '#36d67e' : '#e8e8ec'; c.fill();
+        c.font = `${it.weight} ${it.size}px ${FONT}`; c.fillStyle = '#0a0a0c';
+        c.textBaseline = 'alphabetic'; c.textAlign = 'center';
+        c.fillText(it.text, it.bx + it.bw / 2, it.by + it.bh / 2 + .364 * it.size);
+        c.textAlign = 'left';
+        break;
+      }
+      default: fillTracked(c, it, it.color);
+    }
+  }
+}
+
+/* ---------- DOM text layer ---------- */
+let onRead = () => {}, onBack = () => {};
+function patternToPanel([u, v]) { return L.portrait ? [v, u] : [u, v]; }
+function buildDOM() {
+  layerEl.innerHTML = '';
+  layerEl.style.width = L.bw + 'px'; layerEl.style.height = L.bh + 'px';
+  const gap = 14 * L.Sg, rad = 20 * L.Sg;
+  // static-mode backgrounds
+  const navBg = document.createElement('div'); navBg.className = 'bg';
+  Object.assign(navBg.style, { left: '0px', top: '0px', width: L.bw + 'px', height: (L.navH - gap / 2) + 'px', borderRadius: rad + 'px' });
+  const panBg = document.createElement('div'); panBg.className = 'bg';
+  Object.assign(panBg.style, { left: '0px', top: (L.navH + gap / 2) + 'px', width: L.bw + 'px', height: (L.ph - gap / 2) + 'px', borderRadius: rad + 'px' });
+  layerEl.append(navBg, panBg);
+  const svgNS = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(svgNS, 'svg');
+  svg.setAttribute('class', 'cuts'); svg.setAttribute('width', L.bw); svg.setAttribute('height', L.ph);
+  svg.style.top = L.navH + 'px';
+  for (const [a, b] of CUTS) {
+    const [u1, v1] = patternToPanel(BASE[a]), [u2, v2] = patternToPanel(BASE[b]);
+    const ln = document.createElementNS(svgNS, 'line');
+    ln.setAttribute('x1', u1 * L.bw); ln.setAttribute('y1', v1 * L.ph); ln.setAttribute('x2', u2 * L.bw); ln.setAttribute('y2', v2 * L.ph);
+    ln.setAttribute('stroke', '#050507'); ln.setAttribute('stroke-width', gap); ln.setAttribute('stroke-linecap', 'round');
+    svg.appendChild(ln);
+  }
+  layerEl.appendChild(svg);
+
+  for (const it of L.items) {
+    if (it.kind === 'mark') {
+      const d = document.createElement('div'); d.className = 'mark';
+      Object.assign(d.style, { left: it.x + 'px', top: it.y + 'px', width: it.s + 'px', height: it.s + 'px', borderRadius: it.s * .2 + 'px',
+        background: 'linear-gradient(135deg,#f4f4f7 0%,#d6d6dc 50%,#55555c 50%,#a7a7b0 100%)' });
+      layerEl.appendChild(d); continue;
+    }
+    let el;
+    if (it.kind === 'pill') {
+      el = document.createElement('button'); el.type = 'button'; el.className = 't';
+      Object.assign(el.style, { left: it.bx + 'px', top: it.by + 'px', width: it.bw + 'px', height: it.bh + 'px',
+        borderRadius: it.r + 'px', fontSize: it.size + 'px', fontWeight: it.weight, lineHeight: it.bh + 'px' });
+      el.textContent = it.text;
+      el.addEventListener('pointerenter', () => setHov('pill', 0, true));
+      el.addEventListener('pointerleave', () => setHov('pill', 0, false));
+    } else {
+      const isA = it.kind === 'navlink' || it.kind === 'sign' || it.kind === 'link';
+      el = document.createElement(isA ? 'a' : 'span');
+      el.className = 't' + (it.kind === 'headline' ? ' hl' : '') + (it.kind === 'link' ? ' link' : '');
+      if (isA) el.href = '#';
+      Object.assign(el.style, { left: it.x0 + 'px', top: (it.y - .864 * it.size) + 'px', fontSize: it.size + 'px',
+        fontWeight: it.weight, letterSpacing: it.track + 'em' });
+      el.style.setProperty('--c', it.color || '#fff');
+      if (it.hcolor) el.style.setProperty('--h', it.hcolor);
+      el.textContent = it.text;
+      if (isA) {
+        const key = it.kind === 'navlink' ? 'nav' : it.kind;
+        el.addEventListener('pointerenter', () => setHov(key, it.idx, true));
+        el.addEventListener('pointerleave', () => setHov(key, it.idx, false));
+        el.addEventListener('click', e => { e.preventDefault(); if (it.kind === 'link') onRead(); });
+      }
+    }
+    layerEl.appendChild(el);
+  }
+}
+
+/* ---------- homography: CSS matrix3d mapping a w×h box onto 4 screen points ---------- */
+function solve(A, b) {
+  const n = b.length;
+  for (let i = 0; i < n; i++) {
+    let m = i;
+    for (let r = i + 1; r < n; r++) if (Math.abs(A[r][i]) > Math.abs(A[m][i])) m = r;
+    [A[i], A[m]] = [A[m], A[i]]; [b[i], b[m]] = [b[m], b[i]];
+    for (let r = i + 1; r < n; r++) {
+      const f = A[r][i] / A[i][i];
+      for (let c = i; c < n; c++) A[r][c] -= f * A[i][c];
+      b[r] -= f * b[i];
+    }
+  }
+  const x = new Array(n);
+  for (let i = n - 1; i >= 0; i--) { let s = b[i]; for (let c = i + 1; c < n; c++) s -= A[i][c] * x[c]; x[i] = s / A[i][i]; }
+  return x;
+}
+function homography(w, h, dst) {
+  const src = [[0, 0], [w, 0], [w, h], [0, h]], A = [], b = [];
+  for (let i = 0; i < 4; i++) {
+    const [x, y] = src[i], [u, v] = dst[i];
+    A.push([x, y, 1, 0, 0, 0, -u * x, -u * y]); b.push(u);
+    A.push([0, 0, 0, x, y, 1, -v * x, -v * y]); b.push(v);
+  }
+  const k = solve(A, b);
+  if (k.some(v => !isFinite(v))) return 'none';
+  return `matrix3d(${k[0]},${k[3]},0,${k[6]},${k[1]},${k[4]},0,${k[7]},0,0,1,0,${k[2]},${k[5]},0,1)`;
+}
+
+/* ---------- boot ---------- */
+async function fontsReady() {
+  try {
+    await Promise.race([
+      Promise.all(['400 16px Inter', '500 16px Inter', '600 16px Inter', '650 16px Inter'].map(f => document.fonts.load(f))),
+      new Promise(r => setTimeout(r, 3000)),
+    ]);
+  } catch (e) { /* fall through with system font */ }
+}
+function hasWebGL() {
+  try { const c = document.createElement('canvas'); return !!(c.getContext('webgl2') || c.getContext('webgl')); } catch (e) { return false; }
+}
+
+/* Back sliver geometry in screen px (shared by GL + static) */
+function sliverScreen() {
+  const W = innerWidth, H = innerHeight, s = Math.max(1, 720 / W);
+  const cx = .219 * W, cy = .238 * H;
+  const F = [[.147, .243], [.252, .169], [.287, .277], [.151, .258]];
+  const pts = F.map(([fx, fy]) => [cx + (fx * W - cx) * s, cy + (fy * H - cy) * s]);
+  const fsz = Math.max(.0066 * W * s, 11);
+  return { cx, cy, pts, s, k: (W / 1918) * s, fsz };
+}
+
+function goStatic() {
+  document.body.classList.add('static');
+  const place = () => {
+    layerEl.style.transform = `translate(${L.mx}px, ${L.my}px)`;
+    const sv = sliverScreen();
+    Object.assign(backLabel.style, { fontSize: sv.fsz + 'px', width: sv.fsz * 6 + 'px', height: sv.fsz * 2.6 + 'px',
+      transform: `translate(${sv.cx - sv.fsz * 3}px, ${sv.cy - sv.fsz * 1.3}px)` });
+  };
+  place();
+  onRead = () => { document.body.classList.add('defsmode'); defsEl.classList.add('on'); };
+  onBack = () => { document.body.classList.remove('defsmode'); defsEl.classList.remove('on'); };
+  backLabel.onclick = () => onBack();
+  addEventListener('resize', () => { L = computeLayout(); buildDOM(); place(); });
+}
+
+(async function main() {
+  await fontsReady();
+  L = computeLayout();
+  buildDOM();
+  const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  if (reduce || !hasWebGL() || /[?&]static\b/.test(location.search)) return goStatic();
+  try { await startGL(); }
+  catch (err) { console.error(err); goStatic(); }
+})();
+
+/* ============================================================
+   WebGL
+   ============================================================ */
+async function startGL() {
+  const THREE = await import('three');
+  const { RoomEnvironment } = await import('three/addons/environments/RoomEnvironment.js');
+
+  const canvas = $('#gl');
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+  renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 2));
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.outputColorSpace = THREE.SRGBColorSpace;
+
+  const scene = new THREE.Scene();
+  scene.background = new THREE.Color(0x050507);
+  const pmrem = new THREE.PMREMGenerator(renderer);
+  const envTex = pmrem.fromScene(new RoomEnvironment(), .04).texture;
+  scene.environment = envTex;
+  scene.environmentIntensity = .42;
+  const ENV = .42; // materials carry their own envMap so hover can push intensity 1 → 1.9
+
+  const camera = new THREE.PerspectiveCamera(30, 1, 10, 20000);
+  const key = new THREE.DirectionalLight(0xe4ecff, 1.5);
+  scene.add(key);
+
+  const slab = new THREE.Group();
+  scene.add(slab);
+
+  /* glass material */
+  const glowU = { uPtr: { value: new THREE.Vector3(0, 0, -1e5) }, uGlow: { value: 0 }, uR: { value: 300 } };
+  function makeGlass(irid, glow) {
+    const m = new THREE.MeshPhysicalMaterial({
+      color: 0x17171b, metalness: 0, roughness: .36,
+      clearcoat: .7, clearcoatRoughness: .12, specularIntensity: .7,
+      iridescence: irid, iridescenceIOR: 1.3, iridescenceThicknessRange: [250, 650],
+      envMap: envTex, envMapIntensity: ENV,
+    });
+    if (glow) {
+      m.onBeforeCompile = sh => {
+        Object.assign(sh.uniforms, glowU);
+        sh.vertexShader = sh.vertexShader
+          .replace('#include <common>', '#include <common>\nvarying vec3 vGW;')
+          .replace('#include <project_vertex>', '#include <project_vertex>\nvGW = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+        sh.fragmentShader = sh.fragmentShader
+          .replace('#include <common>', '#include <common>\nvarying vec3 vGW;\nuniform vec3 uPtr;\nuniform float uGlow;\nuniform float uR;')
+          .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+            { float gd = distance(vGW, uPtr) / uR;
+              totalEmissiveRadiance += vec3(.42, .37, .62) * .16 * uGlow * exp(-1.6 * gd * gd); }`);
+      };
+      m.customProgramCacheKey = () => 'facet-glass-glow';
+    }
+    return m;
+  }
+
+  /* printed page texture */
+  const pageCanvas = document.createElement('canvas');
+  let tex = null;
+  const printMat = new THREE.MeshBasicMaterial({ transparent: true, depthWrite: false, toneMapped: false,
+    polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -4 });
+  function rebuildTexture() {
+    drawPage(pageCanvas);
+    if (tex) tex.dispose();
+    tex = new THREE.CanvasTexture(pageCanvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.anisotropy = renderer.capabilities.getMaxAnisotropy();
+    printMat.map = tex; printMat.needsUpdate = true;
+    needsDraw = false;
+  }
+
+  /* pieces */
+  const pieces = [];
+  function makePiece(kind, idx) {
+    const mat = makeGlass(.55, true);
+    const mesh = new THREE.Mesh(new THREE.BufferGeometry(), mat);
+    const print = new THREE.Mesh(new THREE.BufferGeometry(), printMat);
+    print.raycast = () => {};
+    print.renderOrder = 1;
+    mesh.add(print); slab.add(mesh);
+    const p = { kind, idx, mesh, print, mat, c: new THREE.Vector2(), hw: 1, hh: 1,
+      z: 0, vz: 0, rx: 0, vrx: 0, ry: 0, vry: 0, h: 0,
+      fv: new THREE.Vector3(), axis: new THREE.Vector3(1, 0, 0), ang: 0, fly: null };
+    mesh.userData.piece = p;
+    pieces.push(p);
+    return p;
+  }
+  const navPiece = makePiece('nav', -1);
+  const cells = CELLS.map((_, i) => makePiece('cell', i));
+
+  /* geometry helpers */
+  let G = null;
+  function geomParams() {
+    const S = L.Sg;
+    return { S, inset: 7 * S + 2.6 * S, r: 20 * S, zTop: 13 * S + 2.6 * S,
+      ext: { depth: 13 * S, bevelEnabled: true, bevelThickness: 2.6 * S, bevelSize: 2.6 * S, bevelSegments: 3, curveSegments: 5 } };
+  }
+  const area = P => { let a = 0; for (let i = 0; i < P.length; i++) { const [x1, y1] = P[i], [x2, y2] = P[(i + 1) % P.length]; a += x1 * y2 - x2 * y1; } return a / 2; };
+  const ccw = P => area(P) < 0 ? P.slice().reverse() : P;
+  function inset(P, d) {
+    const n = P.length, out = [];
+    for (let i = 0; i < n; i++) {
+      const a = P[(i - 1 + n) % n], b = P[i], c = P[(i + 1) % n];
+      const d1x = b[0] - a[0], d1y = b[1] - a[1], d2x = c[0] - b[0], d2y = c[1] - b[1];
+      const l1 = Math.hypot(d1x, d1y) || 1, l2 = Math.hypot(d2x, d2y) || 1;
+      const n1x = -d1y / l1, n1y = d1x / l1, n2x = -d2y / l2, n2y = d2x / l2;
+      const p1x = b[0] + n1x * d, p1y = b[1] + n1y * d, p2x = b[0] + n2x * d, p2y = b[1] + n2y * d;
+      const cr = d1x * d2y - d1y * d2x;
+      if (Math.abs(cr) < 1e-6) { out.push([p1x, p1y]); continue; }
+      const t = ((p2x - p1x) * d2y - (p2y - p1y) * d2x) / cr;
+      out.push([p1x + d1x * t, p1y + d1y * t]);
+    }
+    return out;
+  }
+  function roundedShape(P, r) {
+    const s = new THREE.Shape(), n = P.length;
+    for (let i = 0; i < n; i++) {
+      const v = P[i], a = P[(i - 1 + n) % n], b = P[(i + 1) % n];
+      const ax = a[0] - v[0], ay = a[1] - v[1], bx = b[0] - v[0], by = b[1] - v[1];
+      const la = Math.hypot(ax, ay) || 1, lb = Math.hypot(bx, by) || 1;
+      const th = Math.acos(clamp((ax * bx + ay * by) / (la * lb), -1, 1));
+      let t = r / Math.tan(Math.max(th, .05) / 2);
+      t = Math.min(t, la * .45, lb * .45);
+      const p1 = [v[0] + ax / la * t, v[1] + ay / la * t], p2 = [v[0] + bx / lb * t, v[1] + by / lb * t];
+      if (i === 0) s.moveTo(p1[0], p1[1]); else s.lineTo(p1[0], p1[1]);
+      s.quadraticCurveTo(v[0], v[1], p2[0], p2[1]);
+    }
+    s.closePath();
+    return s;
+  }
+  function buildPiece(p, pts) {
+    const P = inset(ccw(pts), G.inset);
+    let cx = 0, cy = 0, x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+    for (const [x, y] of P) { cx += x; cy += y; x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
+    cx /= P.length; cy /= P.length;
+    const shape = roundedShape(P.map(([x, y]) => [x - cx, y - cy]), G.r);
+    const g = new THREE.ExtrudeGeometry(shape, G.ext);
+    p.mesh.geometry.dispose(); p.mesh.geometry = g;
+    const sg = new THREE.ShapeGeometry(shape, 5);
+    const pos = sg.attributes.position, uv = sg.attributes.uv;
+    for (let i = 0; i < pos.count; i++) {
+      uv.setXY(i, (pos.getX(i) + cx + L.bw / 2) / L.bw, (pos.getY(i) + cy + L.bh / 2) / L.bh);
+    }
+    sg.translate(0, 0, G.zTop + .35);
+    p.print.geometry.dispose(); p.print.geometry = sg;
+    p.c.set(cx, cy); p.hw = Math.max((x1 - x0) / 2, 1); p.hh = Math.max((y1 - y0) / 2, 1);
+  }
+  const toLocal = ([u, v]) => { if (L.portrait) [u, v] = [v, u]; return [-L.bw / 2 + u * L.bw, L.bh / 2 - L.navH - v * L.ph]; };
+  const toPattern = (x, y) => { const u = (x + L.bw / 2) / L.bw, v = (L.bh / 2 - L.navH - y) / L.ph; return L.portrait ? [v, u] : [u, v]; };
+
+  function livePoints(t, ptr, presence) {
+    const out = {};
+    for (const k in BASE) {
+      let [u, v] = BASE[k];
+      const d = DRIFT[k];
+      if (d) {
+        u += .03 * Math.sin(TAU * t / d.px + d.phx);
+        if (!d.edge) v += .05 * Math.sin(TAU * t / d.py + d.phy);
+        if (ptr && presence > 0) {
+          const du = u - ptr[0], dv = v - ptr[1], dist = Math.hypot(du, dv);
+          if (dist < .6 && dist > 1e-4) {
+            const f = .05 * (1 - dist / .6) ** 2 * presence / dist;
+            u += du * f; if (!d.edge) v += dv * f;
+          }
+        }
+        u = clamp(u, .04, .96); v = d.edge ? v : clamp(v, .06, .94);
+      }
+      out[k] = [u, v];
+    }
+    return out;
+  }
+
+  /* back sliver */
+  const sliverMat = makeGlass(.35, false);
+  const sliver = new THREE.Mesh(new THREE.BufferGeometry(), sliverMat);
+  sliver.visible = false;
+  scene.add(sliver);
+  const sl = { lx: 0, ly: 0, zTop: 0, rx: 0, vrx: 0, ry: 0, vry: 0, h: 0, hw: 1, hh: 1, tw: { from: 0, to: 0, t0: 0, dur: 1, ease: x => x } };
+  function buildSliver() {
+    const W = innerWidth, H = innerHeight, sv = sliverScreen();
+    const pts = ccw(sv.pts.map(([x, y]) => [x - W / 2, H / 2 - y]));
+    let cx = 0, cy = 0, x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+    for (const [x, y] of pts) { cx += x; cy += y; x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
+    cx /= 4; cy /= 4;
+    const k = sv.k;
+    const shape = roundedShape(pts.map(([x, y]) => [x - cx, y - cy]), 7 * k);
+    sliver.geometry.dispose();
+    sliver.geometry = new THREE.ExtrudeGeometry(shape, { depth: 11 * k, bevelEnabled: true, bevelThickness: 3 * k, bevelSize: 2.4 * k, bevelSegments: 4, curveSegments: 6 });
+    sliver.position.set(cx, cy, 0);
+    sl.zTop = 14 * k; sl.lx = (sv.cx - W / 2) - cx; sl.ly = (H / 2 - sv.cy) - cy;
+    sl.hw = (x1 - x0) / 2; sl.hh = (y1 - y0) / 2;
+    sl.fsz = sv.fsz; sl.lw = sv.fsz * 6; sl.lh = sv.fsz * 2.4;
+    Object.assign(backLabel.style, { fontSize: sv.fsz + 'px', width: sl.lw + 'px', height: sl.lh + 'px' });
+    const xs = sv.pts.map(p => p[0]), ys = sv.pts.map(p => p[1]);
+    Object.assign(backHit.style, { left: Math.min(...xs) + 'px', top: Math.min(...ys) + 'px',
+      width: (Math.max(...xs) - Math.min(...xs)) + 'px', height: (Math.max(...ys) - Math.min(...ys)) + 'px' });
+  }
+  const tweenVal = (tw, t) => { const q = clamp((t - tw.t0) / tw.dur, 0, 1); return tw.from + (tw.to - tw.from) * tw.ease(q); };
+
+  /* layout / resize */
+  let D = 1;
+  function resize() {
+    L = computeLayout();
+    buildDOM();
+    G = geomParams();
+    const W = L.W, H = L.H;
+    renderer.setSize(W, H, false);
+    camera.aspect = W / H;
+    D = (H / 2) / Math.tan(15 * DEG);
+    camera.position.set(0, 0, D);
+    camera.near = Math.max(1, D * .02); camera.far = D * 6;
+    camera.updateProjectionMatrix();
+    key.position.set(-.62, .78, .9).multiplyScalar(D);
+    glowU.uR.value = 300 * L.Sg;
+    const nb = L.bh / 2;
+    buildPiece(navPiece, [[-L.bw / 2, nb], [L.bw / 2, nb], [L.bw / 2, nb - L.navH], [-L.bw / 2, nb - L.navH]]);
+    rebuildCells(clock());
+    rebuildTexture();
+    buildSliver();
+  }
+
+  /* pointer */
+  const ptr = { x: 0, y: 0, inside: false };
+  const ndc = new THREE.Vector2();
+  addEventListener('pointermove', e => {
+    ptr.x = e.clientX / innerWidth * 2 - 1; ptr.y = -(e.clientY / innerHeight * 2 - 1); ptr.inside = true;
+  }, { passive: true });
+  addEventListener('pointerdown', e => {
+    ptr.x = e.clientX / innerWidth * 2 - 1; ptr.y = -(e.clientY / innerHeight * 2 - 1); ptr.inside = true;
+  }, { passive: true });
+  document.addEventListener('mouseout', e => { if (!e.relatedTarget) ptr.inside = false; });
+  document.documentElement.addEventListener('pointerleave', () => { ptr.inside = false; });
+  addEventListener('blur', () => { ptr.inside = false; });
+
+  let presence = 0, ptrLocal = null;
+  function rebuildCells(t) {
+    const pp = ptrLocal ? toPattern(ptrLocal.x, ptrLocal.y) : null;
+    const live = livePoints(t, pp, presence);
+    cells.forEach((p, i) => buildPiece(p, CELLS[i].map(k => toLocal(live[k]))));
+  }
+
+  /* flights */
+  const FLY = .72;
+  let state = 'intro', stateEnd = 0;
+  function assignFlight(p) {
+    let dx = p.c.x, dy = p.c.y;
+    if (p.kind === 'nav') { dx = 0; dy = 1; }
+    const l = Math.hypot(dx, dy) || 1; dx /= l; dy /= l;
+    const S = L.Sg, sp = rand(650, 1100) * S;
+    p.fv.set(dx * sp, dy * sp * .55 - rand(150, 450) * S, rand(420, 800) * S);
+    p.axis.set(rand(-1, 1), rand(-1, 1), rand(-.5, .5)).normalize();
+    p.ang = rand(2.0, 3.6) * (Math.random() < .5 ? -1 : 1);
+  }
+  const flyE = (p, t) => {
+    const f = p.fly; if (!f) return 0;
+    const q = clamp((t - f.t0 - f.delay) / FLY, 0, 1);
+    return f.mode === 'out' ? easeInCubic(q) : 1 - easeOutBack(q);
+  };
+  const flyDone = (p, t) => p.fly && t >= p.fly.t0 + p.fly.delay + FLY;
+  function flyIn(t0) {
+    let maxEnd = 0;
+    pieces.forEach(p => {
+      const delay = p.kind === 'nav' ? 0 : .03 * (p.idx + 1);
+      p.fly = { mode: 'in', t0, delay };
+      maxEnd = Math.max(maxEnd, t0 + delay + FLY);
+    });
+    return maxEnd;
+  }
+
+  function shatter() {
+    if (state !== 'idle') return;
+    const t = clock();
+    state = 'out';
+    layerEl.classList.remove('on');
+    setHov('pill', 0, false); setHov('link', 0, false); setHov('sign', 0, false); [0, 1, 2].forEach(i => setHov('nav', i, false));
+    const order = cells.map((_, i) => i).sort(() => Math.random() - .5);
+    let maxEnd = 0;
+    pieces.forEach(p => {
+      assignFlight(p);
+      const delay = p.kind === 'nav' ? 0 : .04 + order.indexOf(p.idx) * .035;
+      p.fly = { mode: 'out', t0: t, delay };
+      maxEnd = Math.max(maxEnd, t + delay + FLY);
+    });
+    stateEnd = maxEnd;
+    setTimeout(() => defsEl.classList.add('on'), 280);
+    sl.tw = { from: 0, to: 1, t0: t + .3, dur: .6, ease: easeOutBack };
+  }
+  function back() {
+    if (state !== 'defs') return;
+    const t = clock();
+    state = 'in';
+    defsEl.classList.remove('on');
+    backHit.classList.remove('on');
+    sl.tw = { from: tweenVal(sl.tw, t), to: 0, t0: t, dur: .3, ease: easeInCubic };
+    stateEnd = flyIn(t + .05);
+  }
+  onRead = shatter; onBack = back;
+  backHit.addEventListener('click', () => back());
+  addEventListener('keydown', e => { if (e.key === 'Escape') back(); });
+
+  /* frame loop */
+  const raycaster = new THREE.Raycaster();
+  const plane = new THREE.Plane(), tmpV = new THREE.Vector3(), tmpN = new THREE.Vector3(), hitW = new THREE.Vector3();
+  const qTip = new THREE.Quaternion(), qFly = new THREE.Quaternion(), eul = new THREE.Euler();
+  const meshes = pieces.map(p => p.mesh);
+  let last = clock(), rebuildAcc = 0, hovered = null, sliverHover = false, resizePending = false;
+
+  addEventListener('resize', () => { resizePending = true; });
+
+  function spring(o, k, vk, target, dt) {
+    const a = 170 * (target - o[k]) - 19 * o[vk];
+    o[vk] += a * dt; o[k] += o[vk] * dt;
+  }
+  const project = v => { v.project(camera); return [(v.x + 1) / 2 * L.W, (1 - v.y) / 2 * L.H]; };
+
+  resize();
+  pieces.forEach(assignFlight);
+  stateEnd = flyIn(clock() + .25);
+
+  function frame() {
+    const t = clock();
+    const dt = Math.min(t - last, 1 / 20); last = t;
+    if (resizePending) { resizePending = false; resize(); }
+
+    // global tilt (pressed at pointer)
+    const tx = ptr.inside ? ptr.x : 0, ty = ptr.inside ? ptr.y : 0;
+    const k = 1 - Math.exp(-dt / .3);
+    slab.rotation.y += ((tx * 7 - 1.2) * DEG - slab.rotation.y) * k;
+    slab.rotation.x += ((-ty * 5.5 + .8) * DEG - slab.rotation.x) * k;
+    slab.updateMatrixWorld(true);
+    camera.updateMatrixWorld();
+
+    // pointer on the slab plane
+    ndc.set(ptr.x, ptr.y);
+    raycaster.setFromCamera(ndc, camera);
+    tmpN.set(0, 0, 1).applyQuaternion(slab.quaternion);
+    plane.setFromNormalAndCoplanarPoint(tmpN, tmpV.set(0, 0, G.zTop).applyMatrix4(slab.matrixWorld));
+    const onPlane = raycaster.ray.intersectPlane(plane, hitW);
+    const active = state === 'idle' && ptr.inside && onPlane;
+    presence += ((active ? 1 : 0) - presence) * (1 - Math.exp(-dt * 6));
+    if (onPlane) {
+      glowU.uPtr.value.copy(hitW);
+      ptrLocal = slab.worldToLocal(hitW.clone());
+    }
+    glowU.uGlow.value = presence;
+
+    // hover pick
+    hovered = null;
+    if (state === 'idle' && ptr.inside) {
+      const hits = raycaster.intersectObjects(meshes, false);
+      if (hits.length) hovered = hits[0].object.userData.piece;
+    }
+
+    // live cut pattern
+    rebuildAcc += dt;
+    if (rebuildAcc >= 1 / 45) { rebuildAcc = 0; rebuildCells(t); }
+    if (needsDraw) { drawPage(pageCanvas); tex.needsUpdate = true; needsDraw = false; }
+
+    // pieces
+    const S = L.Sg, grav = -2600 * S;
+    for (const p of pieces) {
+      let tz = 0, trx = 0, try_ = 0;
+      if (p === hovered && ptrLocal) {
+        tz = (p.kind === 'nav' ? 32 : 50) * S;
+        const dxn = clamp((ptrLocal.x - p.c.x) / p.hw, -1, 1), dyn = clamp((ptrLocal.y - p.c.y) / p.hh, -1, 1);
+        const capY = Math.min(.24, Math.asin(Math.min(1, 95 * S / p.hw)));
+        const capX = Math.min(.24, Math.asin(Math.min(1, 95 * S / p.hh)));
+        try_ = dxn * capY; trx = -dyn * capX;
+        const m = Math.hypot(trx, try_); if (m > .24) { trx *= .24 / m; try_ *= .24 / m; }
+      }
+      const n = Math.max(1, Math.ceil(dt / (1 / 120))), h = dt / n;
+      for (let i = 0; i < n; i++) { spring(p, 'z', 'vz', tz, h); spring(p, 'rx', 'vrx', trx, h); spring(p, 'ry', 'vry', try_, h); }
+      p.h += ((p === hovered ? 1 : 0) - p.h) * (1 - Math.exp(-dt * 8));
+      p.mat.iridescence = .55 + .45 * p.h;
+      p.mat.envMapIntensity = ENV * (1 + .9 * p.h);
+
+      const e = flyE(p, t), tau = e * FLY;
+      p.mesh.position.set(
+        p.c.x + p.fv.x * tau,
+        p.c.y + p.fv.y * tau + .5 * grav * tau * tau,
+        p.z + p.fv.z * tau);
+      qTip.setFromEuler(eul.set(p.rx, p.ry, 0));
+      qFly.setFromAxisAngle(p.axis, p.ang * e);
+      p.mesh.quaternion.copy(qFly).multiply(qTip);
+      p.mesh.visible = !(p.fly && p.fly.mode === 'out' && flyDone(p, t));
+    }
+
+    // state transitions
+    if (state === 'out' && t >= stateEnd) { state = 'defs'; backHit.classList.add('on'); }
+    if ((state === 'in' || state === 'intro') && t >= stateEnd) {
+      state = 'idle'; pieces.forEach(p => { p.fly = null; });
+      layerEl.classList.add('on');
+    }
+
+    // text layer homography (panel plane → screen)
+    if (state === 'idle') {
+      const hb = L.bh / 2, hw = L.bw / 2;
+      const dst = [[-hw, hb], [hw, hb], [hw, -hb], [-hw, -hb]].map(([x, y]) => project(tmpV.set(x, y, G.zTop).applyMatrix4(slab.matrixWorld)));
+      layerEl.style.transform = homography(L.bw, L.bh, dst);
+    }
+
+    // back sliver
+    const sc = tweenVal(sl.tw, t);
+    sliver.visible = sc > .002;
+    sliverHover = false;
+    if (sliver.visible) {
+      sliver.scale.setScalar(Math.max(sc, .002));
+      sliver.updateMatrixWorld();
+      let trx = 0, try_ = 0;
+      if (state === 'defs' && ptr.inside) {
+        const hit = raycaster.intersectObject(sliver, false)[0];
+        if (hit) {
+          sliverHover = true;
+          const lp = sliver.worldToLocal(hit.point.clone());
+          trx = -clamp(lp.y / sl.hh, -1, 1) * .14; try_ = clamp(lp.x / sl.hw, -1, 1) * .14;
+          const m = Math.hypot(trx, try_); if (m > .14) { trx *= .14 / m; try_ *= .14 / m; }
+        }
+      }
+      const n = Math.max(1, Math.ceil(dt / (1 / 120))), h = dt / n;
+      for (let i = 0; i < n; i++) { spring(sl, 'rx', 'vrx', trx, h); spring(sl, 'ry', 'vry', try_, h); }
+      sl.h += ((sliverHover ? 1 : 0) - sl.h) * (1 - Math.exp(-dt * 8));
+      sliverMat.envMapIntensity = ENV * (1 + .6 * sl.h);
+      sliver.rotation.set(.08 + .03 * Math.sin(TAU * 1.0 * t) + sl.rx, -.16 + .04 * Math.sin(TAU * .85 * t + 1.3) + sl.ry, 0);
+      sliver.updateMatrixWorld();
+      const hw2 = sl.lw / 2, hh2 = sl.lh / 2;
+      const dst = [[-hw2, hh2], [hw2, hh2], [hw2, -hh2], [-hw2, -hh2]]
+        .map(([x, y]) => project(tmpV.set(sl.lx + x, sl.ly + y, sl.zTop).applyMatrix4(sliver.matrixWorld)));
+      backLabel.style.transform = homography(sl.lw, sl.lh, dst);
+      backLabel.style.opacity = clamp((sc - .15) / .5, 0, 1);
+    } else {
+      backLabel.style.opacity = 0;
+    }
+    backLabel.classList.toggle('hover', sliverHover);
+    document.body.style.cursor = sliverHover ? 'pointer' : '';
+
+    renderer.render(scene, camera);
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+}
+</script>
+</body>
+</html>
